@@ -12,15 +12,18 @@ import java.util.List;
  * @author chuch
  */
 public interface I_DAO_Cliente {
-    // Para el botón "Registrar": Inserta el modelo ya con su folio generado
-    boolean insertar(Cliente cliente); 
+    // Para la pluma de entrada: Inserta el carro a XAMPP con bloqueo_salida = 1
+    boolean registrarEntrada(Cliente cliente);
     
-    // Método CRUCIAL para el Folio_Generador: Verifica que el folio no se repita en la DB
-    boolean existeFolio(String folio);
+    // Para la pantalla de cobro: Pone estado_pago = 'Pagado' (El Trigger calcula el dinero y pone bloqueo = 0)
+    boolean procesarPago(String folio);
     
-    // Para buscar info específica de un titular
-    Cliente buscarPorFolio(String folio);
+    // Para la pluma de salida: Verifica si la tarjeta NFC ya pagó (retorna el valor de bloqueo_salida: 0 o 1)
+    int verificarBloqueoSalida(String uidNfc); 
     
-    // Para una tabla general de clientes (histórico de personas)
-    List<Cliente> listarTodos();
+    // Para buscar un carro por su folio o placa en la ventana de cobros
+    Cliente buscarVehiculoActivo(String criterio);
+    
+    // Para la pestaña de Reportes e historial general
+    List<Cliente> obtenerHistorial();
 }

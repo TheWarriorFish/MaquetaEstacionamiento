@@ -5,7 +5,7 @@ import java.awt.*;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
+import java.util.List;
 
 import com.amkiwi.parking_model.Utils.Config;
 import com.amkiwi.parking_model.Model.Cajon;
@@ -14,7 +14,6 @@ import com.amkiwi.parking_model.Service.EstacionamientoLogic;
 public class PanelAccesos extends JPanel {
 
     private EstacionamientoLogic logica;
-    private int contadorFolio = 1001; 
     private DateTimeFormatter dtf = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss");
 
     private JTextField txtPlacaEntrada;
@@ -46,6 +45,8 @@ public class PanelAccesos extends JPanel {
         initPanelEntradas();
         initPanelSalidas();
         
+        // Generar el primer folio alfanumérico aleatorio al arrancar la pantalla
+        txtFolioEntrada.setText(com.amkiwi.parking_model.Utils.Folio_Generador.generarFolio(6));
         actualizarComboCajonesLibres();
     }
 
@@ -64,7 +65,7 @@ public class PanelAccesos extends JPanel {
 
         gbc.gridx = 0; gbc.gridy = 0;
         panelEntrada.add(crearEtiqueta("Folio Ticket:"), gbc);
-        txtFolioEntrada = new JTextField("TK-" + contadorFolio);
+        txtFolioEntrada = new JTextField();
         txtFolioEntrada.setEditable(false);
         estilizarCampoTexto(txtFolioEntrada);
         gbc.gridx = 1; panelEntrada.add(txtFolioEntrada, gbc);
@@ -119,7 +120,9 @@ public class PanelAccesos extends JPanel {
         btnRegistrarEntrada.setCursor(new Cursor(Cursor.HAND_CURSOR));
         btnRegistrarEntrada.setPreferredSize(new Dimension(0, 45));
         
-        btnRegistrarEntrada.addActionListener(e -> accionRegistrarEntrada());
+        btnRegistrarEntrada.addActionListener(e -> {
+            accionRegistrarEntrada();
+        });
         panelEntrada.add(btnRegistrarEntrada, gbc);
 
         this.add(panelEntrada);
@@ -204,7 +207,9 @@ public class PanelAccesos extends JPanel {
         btnRegistrarSalida.setCursor(new Cursor(Cursor.HAND_CURSOR));
         btnRegistrarSalida.setPreferredSize(new Dimension(0, 45));
         
-        btnRegistrarSalida.addActionListener(e -> accionProcesarSalida());
+        btnRegistrarSalida.addActionListener(e -> {
+            accionProcesarSalida();
+        });
         panelSalida.add(btnRegistrarSalida, gbc);
 
         this.add(panelSalida);
@@ -221,10 +226,11 @@ public class PanelAccesos extends JPanel {
     }
 
     private void accionRegistrarEntrada() {
-        String placa = txtPlacaEntrada.getText().trim().toUpperCase();
+        String placaTexto = txtPlacaEntrada.getText().trim().toUpperCase();
+        String tipoSeleccionado = cbTipoVehiculo.getSelectedItem().toString();
         Cajon cajonSeleccionado = (Cajon) cbCajonAsignado.getSelectedItem();
-
-        if (placa.isEmpty()) {
+        
+        if (placaTexto.isEmpty()) {
             JOptionPane.showMessageDialog(this, "Por favor ingrese una matrícula/placa válida.", "Campo Vacío", JOptionPane.WARNING_MESSAGE);
             return;
         }
@@ -233,29 +239,59 @@ public class PanelAccesos extends JPanel {
             return;
         }
 
+        // Obtener el folio que ya estaba desplegado en la interfaz
+        String nuevoFolio = txtFolioEntrada.getText();
+        
+        // Simulación temporal del UID de la tarjeta NFC de entrada de tu amigo
+        String uidNfcEntrada = "NFC_CARD_" + nuevoFolio; 
+
+        // Generar el modelo Cliente limpio adaptado al estacionamiento
+        com.amkiwi.parking_model.Model.Cliente nuevoCliente = new com.amkiwi.parking_model.Model.Cliente(
+            nuevoFolio, 
+            placaTexto, 
+            tipoSeleccionado, 
+            uidNfcEntrada, 
+            java.time.LocalDateTime.now(), 
+            null, 
+            0.00, 
+            "Pendiente", 
+            1
+        );
+
+        // Operaciones offline contra las tablas locales de XAMPP
+        com.amkiwi.parking_model.Interfaces.I_DAO_Cliente daoCliente = new com.amkiwi.parking_model.DAO_Local.DAOClienteImpl();
+        com.amkiwi.parking_model.Interfaces.I_DAO_Cajon daoCajones = new com.amkiwi.parking_model.DAO_Local.DAOCajonImpl();
+        
+        boolean insertClienteOK = daoCliente.registrarEntrada(nuevoCliente);
+        boolean ocuparCajonOK = daoCajones.ocuparCajonFisico(cajonSeleccionado.getId(), nuevoFolio);
+
+        if (!insertClienteOK || !ocuparCajonOK) {
+            JOptionPane.showMessageDialog(this, "Error local: Falló la escritura en las tablas de XAMPP.", "Error DB Local", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        // Sincronizar la RAM interna de la app
         cajonSeleccionado.setEstado("OCUPADO");
-        cajonSeleccionado.setPlacaVehiculo(placa);
-        cajonSeleccionado.setFolioTicket(txtFolioEntrada.getText());
-        cajonSeleccionado.setHoraEntradaReal(LocalDateTime.now());
-        cajonSeleccionado.setTipoVehiculo(cbTipoVehiculo.getSelectedItem().toString());
+        cajonSeleccionado.setPlacaVehiculo(placaTexto);
+        cajonSeleccionado.setFolioTicket(nuevoFolio);
 
-        String ticketMsg = " --- TICKET DE ENTRADA GENERADO --- \n\n" +
-                           "Folio: " + txtFolioEntrada.getText() + "\n" +
-                           "Placa: " + placa + "\n" +
-                           "Vehículo: " + cbTipoVehiculo.getSelectedItem() + "\n" +
-                           "Cajón Ocupado: " + cajonSeleccionado.getId() + "\n" +
-                           "Ingreso: " + dtf.format(cajonSeleccionado.getHoraEntradaReal()) + "\n\n" +
-                           "¡Ticket guardado con éxito!";
-        JOptionPane.showMessageDialog(this, ticketMsg, "Impresión de Comprobante", JOptionPane.INFORMATION_MESSAGE);
+        String ticketMsg = " --- TICKET DE ENTRADA GENERADO (NFC ACTIVO) --- \n\n" +
+                           "Folio Sistema: " + nuevoFolio + "\n" +
+                           "Placa: " + placaTexto + "\n" +
+                           "Vehículo: " + tipoSeleccionado + "\n" +
+                           "UID Tarjeta NFC: " + uidNfcEntrada + "\n" +
+                           "Cajón Ocupado: " + cajonSeleccionado.getId() + "\n\n" +
+                           "¡Acceso registrado localmente! Tarjeta bloqueada para salida hasta pagar.";
+        JOptionPane.showMessageDialog(this, ticketMsg, "Control de Accesos", JOptionPane.INFORMATION_MESSAGE);
 
+        // Limpiar campos y generar un folio totalmente aleatorio y fresco para el siguiente auto
         txtPlacaEntrada.setText("");
-        contadorFolio++;
-        txtFolioEntrada.setText("TK-" + contadorFolio);
-        lblHoraEntrada.setText(dtf.format(LocalDateTime.now()));
+        lblHoraEntrada.setText(dtf.format(java.time.LocalDateTime.now()));
+        txtFolioEntrada.setText(com.amkiwi.parking_model.Utils.Folio_Generador.generarFolio(6));
         
         actualizarComboCajonesLibres();
     }
-
+    
     private void accionBuscarVehiculo() {
         String busqueda = txtBusquedaSalida.getText().trim().toUpperCase();
         if (busqueda.isEmpty()) {
@@ -263,74 +299,87 @@ public class PanelAccesos extends JPanel {
             return;
         }
 
-        cajonSeleccionadoParaSalida = null;
+        // Consultamos de forma offline a la tabla Clientes en XAMPP
+        com.amkiwi.parking_model.Interfaces.I_DAO_Cliente daoCliente = new com.amkiwi.parking_model.DAO_Local.DAOClienteImpl();
+        com.amkiwi.parking_model.Model.Cliente clienteDB = daoCliente.buscarVehiculoActivo(busqueda);
 
-        for (Cajon c : logica.getListaCajones()) {
-            if (c.getEstado().equalsIgnoreCase("OCUPADO") && 
-               (busqueda.equals(c.getPlacaVehiculo()) || busqueda.equals(c.getFolioTicket()))) {
-                cajonSeleccionadoParaSalida = c;
-                break;
+        if (clienteDB != null) {
+            cajonSeleccionadoParaSalida = null;
+            for (Cajon c : logica.getListaCajones()) {
+                if (c.getFolioTicket() != null && c.getFolioTicket().equals(clienteDB.getFolio())) {
+                    cajonSeleccionadoParaSalida = c;
+                    break;
+                }
             }
-        }
 
-        if (cajonSeleccionadoParaSalida != null) {
-            lblFolioSalidaVal.setText(cajonSeleccionadoParaSalida.getFolioTicket());
-            lblPlacaSalidaVal.setText(cajonSeleccionadoParaSalida.getPlacaVehiculo());
+            lblFolioSalidaVal.setText(clienteDB.getFolio());
+            lblPlacaSalidaVal.setText(clienteDB.getPlacaVehiculo());
 
-            LocalDateTime ahora = LocalDateTime.now();
-            LocalDateTime entrada = cajonSeleccionadoParaSalida.getHoraEntradaReal();
-            Duration duracion = Duration.between(entrada, ahora);
-            
+            // Mapeado correcto de la hora de entrada local usando el nuevo atributo getHoraTarget()
+            java.time.LocalDateTime ahora = java.time.LocalDateTime.now();
+            java.time.LocalDateTime entrada = clienteDB.getHoraEntrada();
+            java.time.Duration duracion = java.time.Duration.between(entrada, ahora);
+        
             long horas = duracion.toHours();
-            long minutes = duracion.toMinutes() % 60;
-            
-            lblTiempoEstadiaVal.setText(horas + " hrs " + minutes + " mins");
+            long minutos = duracion.toMinutes() % 60;
+            lblTiempoEstadiaVal.setText(horas + " hrs " + minutos + " mins");
 
-            long horasACobrar = horas;
-            if (minutes > 0 || horas == 0) {
-                horasACobrar++;
-            }
+            long horasACobrar = (minutos > 0 || horas == 0) ? horas + 1 : horas;
+            double tarifaBase = logica.getTarifaAuto();
+            if (clienteDB.getTipoVehiculo().equalsIgnoreCase("Motocicleta")) tarifaBase = logica.getTarifaMoto();
+            if (clienteDB.getTipoVehiculo().equalsIgnoreCase("Camioneta")) tarifaBase = logica.getTarifaCamioneta();
 
-            // MODIFICACIÓN ASIGNADA: Buscamos qué tipo de vehículo es y aplicamos su tarifa desde la lógica
-            String tipoVehiculo = cajonSeleccionadoParaSalida.getTipoVehiculo();
-            double tarifaAplicable = 20.0; // Respaldo base
-
-            if (tipoVehiculo.equalsIgnoreCase("Automóvil")) {
-                tarifaAplicable = logica.getTarifaAuto();
-            } else if (tipoVehiculo.equalsIgnoreCase("Motocicleta")) {
-                tarifaAplicable = logica.getTarifaMoto();
-            } else if (tipoVehiculo.equalsIgnoreCase("Camioneta")) {
-                tarifaAplicable = logica.getTarifaCamioneta();
-            }
-
-            // Operación matemática con el costo dinámico
-            double totalPagar = horasACobrar * tarifaAplicable;
-            lblMontoPagarVal.setText("$ " + String.format("%.2f", totalPagar) + " MXN");
+            double totalEstimado = horasACobrar * tarifaBase;
+            lblMontoPagarVal.setText("$ " + String.format("%.2f", totalEstimado) + " MXN");
 
         } else {
             JOptionPane.showMessageDialog(this, "No se encontró ningún vehículo activo con esa placa o folio.", "No Encontrado", JOptionPane.ERROR_MESSAGE);
             limpiarCamposSalida();
         }
     }
-
+    
     private void accionProcesarSalida() {
         if (cajonSeleccionadoParaSalida == null) {
             JOptionPane.showMessageDialog(this, "Primero debe buscar un ticket activo para procesar el cobro.", "Error de Operación", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
-        String recibo = " --- COMPROBANTE DE PAGO --- \n\n" +
-                        "Folio: " + cajonSeleccionadoParaSalida.getFolioTicket() + "\n" +
-                        "Placa: " + cajonSeleccionadoParaSalida.getPlacaVehiculo() + "\n" +
-                        "Monto Cobrado: " + lblMontoPagarVal.getText() + "\n" +
-                        "Observaciones: " + txtObservaciones.getText() + "\n\n" +
-                        "Cajón número " + cajonSeleccionadoParaSalida.getId() + " ha sido liberado.";
-        JOptionPane.showMessageDialog(this, recibo, "Pago Exitoso", JOptionPane.INFORMATION_MESSAGE);
+        String folioActual = cajonSeleccionadoParaSalida.getFolioTicket();
 
+        com.amkiwi.parking_model.Interfaces.I_DAO_Cliente daoCliente = new com.amkiwi.parking_model.DAO_Local.DAOClienteImpl();
+        boolean pagoExitoso = daoCliente.procesarPago(folioActual);
+        
+        if (!pagoExitoso) {
+            JOptionPane.showMessageDialog(this, "Error local: No se pudo registrar el pago en la base de datos.", "Error de Caja", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        // Consultamos el cobro oficial final calculado por el trigger financiero de MySQL
+        List<com.amkiwi.parking_model.Model.Cliente> historial = daoCliente.obtenerHistorial();
+        double cobroOficialDB = 0.00;
+        for (com.amkiwi.parking_model.Model.Cliente c : historial) {
+            if (c.getFolio().equals(folioActual)) {
+                cobroOficialDB = c.getMontoTotal();
+                break;
+            }   
+        }
+
+        // Liberar el cajón físico en XAMPP para el monitor
+        com.amkiwi.parking_model.Interfaces.I_DAO_Cajon daoCajones = new com.amkiwi.parking_model.DAO_Local.DAOCajonImpl();
+        daoCajones.liberarCajonFisico(cajonSeleccionadoParaSalida.getId());
+
+        String recibo = " --- COMPROBANTE DE PAGO AUTOMÁTICO --- \n\n" +
+                        "Folio Boleto: " + folioActual + "\n" +
+                        "Placa Vehículo: " + cajonSeleccionadoParaSalida.getPlacaVehiculo() + "\n" +
+                        "Monto Oficial (Trigger MySQL): $" + String.format("%.2f", cobroOficialDB) + " MXN\n" +
+                        "Estado Cuenta: PAGADO\n\n" +
+                        "¡Capa de Seguridad NFC Desbloqueada! El llavero ya tiene permitido abrir la pluma de salida.";
+        JOptionPane.showMessageDialog(this, recibo, "Corte de Caja Exitoso", JOptionPane.INFORMATION_MESSAGE);
+
+        // Liberar el mapa volátil de la interfaz
         cajonSeleccionadoParaSalida.setEstado("LIBRE");
         cajonSeleccionadoParaSalida.setPlacaVehiculo(null);
         cajonSeleccionadoParaSalida.setFolioTicket(null);
-        cajonSeleccionadoParaSalida.setHoraEntradaReal(null);
 
         limpiarCamposSalida();
         txtBusquedaSalida.setText("");

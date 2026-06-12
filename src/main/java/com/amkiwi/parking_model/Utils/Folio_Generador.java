@@ -29,6 +29,5 @@ public class Folio_Generador {
         }
         return folio.toString();
     }
-
 }
 
